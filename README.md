@@ -17,11 +17,7 @@ A comprehensive Model Context Protocol (MCP) server for accessing the STRING pro
 ### Resources (6 resource templates)
 
 - **string://network/{protein_ids}**: Protein interaction network data for specified proteins
-- **string://enrichment/{protein_ids}**: Functional enrichment analysis results for protein sets
 - **string://interactions/{protein_id}**: Direct interaction partners for a specific protein
-- **string://homologs/{protein_id}**: Homologous proteins across different species
-- **string://annotations/{protein_id}**: Detailed protein annotations and functional information
-- **string://species/{taxon_id}**: Species-specific data and protein counts
 
 ## Installation
 
@@ -180,9 +176,16 @@ This project is developed by **Augmented Nature**
 ## Citation
 If you use this project in your research or publications, please cite it as follows:
 
-```bibtex @misc{stringdbmcp2025, 
+```bibtex
+@misc{stringdbmcp2025,
 author = {Moudather Chelbi},
 title = {STRING DB MCP Server},
 year = {2025},
 howpublished = {https://github.com/Augmented-Nature/STRING-db-MCP-Server},
 note = {Accessed: 2025-06-29}
+}
+```
+
+## Local checks
+
+Use Node.js 26 or later. Run `npm ci` and `npm test` to compile and test over MCP stdio using offline fixtures. Run `npm start` to start the built server.

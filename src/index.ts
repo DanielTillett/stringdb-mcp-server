@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -7,6 +8,7 @@ import {
   ListResourcesRequestSchema,
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
+  type Tool,
   McpError,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
@@ -32,7 +34,7 @@ interface ProteinInteraction {
 interface NetworkNode {
   stringId: string;
   preferredName: string;
-  protein_size: number;
+  protein_size?: number;
   annotation: string;
 }
 
@@ -50,19 +52,20 @@ interface EnrichmentTerm {
 }
 
 interface HomologyResult {
-  stringId: string;
-  ncbiTaxonId: number;
-  taxonName: string;
-  preferredName: string;
-  annotation: string;
+  stringId_A: string;
+  stringId_B: string;
+  ncbiTaxonId_A: number;
+  ncbiTaxonId_B: number;
+  bitscore: number;
 }
 
 interface ProteinAnnotation {
+  queryIndex: number;
   stringId: string;
   preferredName: string;
   ncbiTaxonId: number;
   annotation: string;
-  protein_size: number;
+  protein_size?: number;
 }
 
 // Type guards and validation functions
@@ -140,21 +143,6 @@ const isValidSearchArgs = (
   );
 };
 
-const isValidPathArgs = (
-  args: any
-): args is { protein_a: string; protein_b: string; species?: string; max_path_length?: number } => {
-  return (
-    typeof args === 'object' &&
-    args !== null &&
-    typeof args.protein_a === 'string' &&
-    args.protein_a.length > 0 &&
-    typeof args.protein_b === 'string' &&
-    args.protein_b.length > 0 &&
-    (args.species === undefined || typeof args.species === 'string') &&
-    (args.max_path_length === undefined || (typeof args.max_path_length === 'number' && args.max_path_length >= 1 && args.max_path_length <= 5))
-  );
-};
-
 class StringServer {
   private server: Server;
   private apiClient: AxiosInstance;
@@ -195,6 +183,7 @@ class StringServer {
   }
 
   private setupResourceHandlers() {
+    this.server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [] }));
     // List available resource templates
     this.server.setRequestHandler(
       ListResourceTemplatesRequestSchema,
@@ -207,34 +196,10 @@ class StringServer {
             description: 'Protein interaction network data for specified proteins',
           },
           {
-            uriTemplate: 'string://enrichment/{protein_ids}',
-            name: 'STRING functional enrichment',
-            mimeType: 'application/json',
-            description: 'Functional enrichment analysis results for protein set',
-          },
-          {
             uriTemplate: 'string://interactions/{protein_id}',
             name: 'STRING protein interactions',
             mimeType: 'application/json',
             description: 'Direct interaction partners for a specific protein',
-          },
-          {
-            uriTemplate: 'string://homologs/{protein_id}',
-            name: 'STRING protein homologs',
-            mimeType: 'application/json',
-            description: 'Homologous proteins across different species',
-          },
-          {
-            uriTemplate: 'string://annotations/{protein_id}',
-            name: 'STRING protein annotations',
-            mimeType: 'application/json',
-            description: 'Detailed protein annotations and functional information',
-          },
-          {
-            uriTemplate: 'string://species/{taxon_id}',
-            name: 'STRING species information',
-            mimeType: 'application/json',
-            description: 'Species-specific data and protein counts',
           },
         ],
       })
@@ -249,10 +214,11 @@ class StringServer {
         // Handle network requests
         const networkMatch = uri.match(/^string:\/\/network\/(.+)$/);
         if (networkMatch) {
-          const proteinIds = networkMatch[1].split(',');
+          const proteinIds = decodeURIComponent(networkMatch[1]).split(',');
           try {
             const result = await this.handleGetInteractionNetwork({ protein_ids: proteinIds });
 
+            if ('isError' in result && result.isError) throw new Error(result.content[0].text);
             return {
               contents: [
                 {
@@ -273,10 +239,11 @@ class StringServer {
         // Handle interaction requests
         const interactionMatch = uri.match(/^string:\/\/interactions\/(.+)$/);
         if (interactionMatch) {
-          const proteinId = interactionMatch[1];
+          const proteinId = decodeURIComponent(interactionMatch[1]);
           try {
             const result = await this.handleGetProteinInteractions({ protein_id: proteinId });
 
+            if ('isError' in result && result.isError) throw new Error(result.content[0].text);
             return {
               contents: [
                 {
@@ -303,18 +270,19 @@ class StringServer {
   }
 
   private setupToolHandlers() {
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    const catalog: { tools: Tool[] } = {
       tools: [
         {
           name: 'get_protein_interactions',
           description: 'Get direct interaction partners for a specific protein',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              protein_id: { type: 'string', description: 'Protein identifier (gene name, UniProt ID, or STRING ID)' },
-              species: { type: 'string', description: 'Species name or NCBI taxonomy ID (default: 9606 for human)' },
-              limit: { type: 'number', description: 'Maximum number of interactions to return (default: 10)', minimum: 1, maximum: 2000 },
-              required_score: { type: 'number', description: 'Minimum interaction confidence score (0-1000, default: 400)', minimum: 0, maximum: 1000 },
+              protein_id: { type: 'string', pattern: '\\S', description: 'Protein identifier (gene name, UniProt ID, or STRING ID)' },
+              species: { type: 'string', pattern: '\\S', description: 'NCBI taxonomy ID (default: 9606 for human)' },
+              limit: { type: 'integer', description: 'Maximum number of interactions to return (default: 10)', minimum: 1, maximum: 2000 },
+              required_score: { type: 'integer', description: 'Minimum interaction confidence score (0-1000, default: 400)', minimum: 0, maximum: 1000 },
             },
             required: ['protein_id'],
           },
@@ -324,12 +292,13 @@ class StringServer {
           description: 'Build and analyze protein interaction network for multiple proteins',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              protein_ids: { type: 'array', items: { type: 'string' }, description: 'List of protein identifiers' },
-              species: { type: 'string', description: 'Species name or NCBI taxonomy ID (default: 9606 for human)' },
+              protein_ids: { type: 'array', minItems: 1, items: { type: 'string', pattern: '\\S' }, description: 'List of protein identifiers' },
+              species: { type: 'string', pattern: '\\S', description: 'NCBI taxonomy ID (default: 9606 for human)' },
               network_type: { type: 'string', enum: ['functional', 'physical'], description: 'Type of network to build (default: functional)' },
-              add_nodes: { type: 'number', description: 'Number of additional interacting proteins to add (default: 0)', minimum: 0, maximum: 100 },
-              required_score: { type: 'number', description: 'Minimum interaction confidence score (0-1000, default: 400)', minimum: 0, maximum: 1000 },
+              add_nodes: { type: 'integer', description: 'Number of additional interacting proteins to add (default: 0)', minimum: 0, maximum: 100 },
+              required_score: { type: 'integer', description: 'Minimum interaction confidence score (0-1000, default: 400)', minimum: 0, maximum: 1000 },
             },
             required: ['protein_ids'],
           },
@@ -339,10 +308,11 @@ class StringServer {
           description: 'Perform functional enrichment analysis on a set of proteins',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              protein_ids: { type: 'array', items: { type: 'string' }, description: 'List of protein identifiers' },
-              species: { type: 'string', description: 'Species name or NCBI taxonomy ID (default: 9606 for human)' },
-              background_string_identifiers: { type: 'array', items: { type: 'string' }, description: 'Background protein set for enrichment (optional)' },
+              protein_ids: { type: 'array', minItems: 1, items: { type: 'string', pattern: '\\S' }, description: 'List of protein identifiers' },
+              species: { type: 'string', pattern: '\\S', description: 'NCBI taxonomy ID (default: 9606 for human)' },
+              background_string_identifiers: { type: 'array', minItems: 1, items: { type: 'string', pattern: '\\S' }, description: 'Background protein set for enrichment (optional)' },
             },
             required: ['protein_ids'],
           },
@@ -352,9 +322,10 @@ class StringServer {
           description: 'Get detailed annotations and functional information for proteins',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              protein_ids: { type: 'array', items: { type: 'string' }, description: 'List of protein identifiers' },
-              species: { type: 'string', description: 'Species name or NCBI taxonomy ID (default: 9606 for human)' },
+              protein_ids: { type: 'array', minItems: 1, items: { type: 'string', pattern: '\\S' }, description: 'List of protein identifiers' },
+              species: { type: 'string', pattern: '\\S', description: 'NCBI taxonomy ID (default: 9606 for human)' },
             },
             required: ['protein_ids'],
           },
@@ -364,10 +335,11 @@ class StringServer {
           description: 'Find homologous proteins across different species',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              protein_id: { type: 'string', description: 'Protein identifier (gene name, UniProt ID, or STRING ID)' },
-              species: { type: 'string', description: 'Source species name or NCBI taxonomy ID (default: 9606 for human)' },
-              target_species: { type: 'array', items: { type: 'string' }, description: 'Target species to search for homologs (optional)' },
+              protein_id: { type: 'string', pattern: '\\S', description: 'Protein identifier (gene name, UniProt ID, or STRING ID)' },
+              species: { type: 'string', pattern: '\\S', description: 'Source NCBI taxonomy ID (default: 9606 for human)' },
+              target_species: { type: 'array', minItems: 1, items: { type: 'string', pattern: '\\S' }, description: 'Target taxonomy IDs (optional)' },
             },
             required: ['protein_id'],
           },
@@ -377,19 +349,25 @@ class StringServer {
           description: 'Search for proteins by name or identifier across species',
           inputSchema: {
             type: 'object',
+            additionalProperties: false,
             properties: {
-              query: { type: 'string', description: 'Search query (protein name, gene name, or identifier)' },
-              species: { type: 'string', description: 'Species name or NCBI taxonomy ID (optional)' },
-              limit: { type: 'number', description: 'Maximum number of results (default: 10)', minimum: 1, maximum: 100 },
+              query: { type: 'string', pattern: '\\S', description: 'Search query (protein name, gene name, or identifier)' },
+              species: { type: 'string', pattern: '\\S', description: 'NCBI taxonomy ID (optional)' },
+              limit: { type: 'integer', description: 'Maximum number of results (default: 10)', minimum: 1, maximum: 100 },
             },
             required: ['query'],
           },
         },
       ],
-    }));
+    };
+    const ajv = new AjvJsonSchemaValidator();
+    const validators = new Map(catalog.tools.map(tool => [tool.name, ajv.getValidator(tool.inputSchema)]));
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => catalog);
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
       const { name, arguments: args } = request.params;
+      const check = validators.get(name)?.(args ?? {});
+      if (check && !check.valid) throw new McpError(ErrorCode.InvalidParams, check.errorMessage);
 
       switch (name) {
         case 'get_protein_interactions':
@@ -414,33 +392,24 @@ class StringServer {
   }
 
   // Utility methods
-  private parseTsvData<T>(tsvData: string): T[] {
-    const lines = tsvData.trim().split('\n');
-    if (lines.length < 2) return [];
-
-    const headers = lines[0].split('\t');
-    const results: T[] = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const values = lines[i].split('\t');
-      const obj: any = {};
-
-      headers.forEach((header, index) => {
-        const value = values[index] || '';
-        // Convert numeric fields
-        if (['score', 'nscore', 'fscore', 'pscore', 'ascore', 'escore', 'dscore', 'tscore',
-             'ncbiTaxonId', 'protein_size', 'number_of_genes', 'number_of_genes_in_background',
-             'pvalue', 'pvalue_fdr'].includes(header)) {
-          obj[header] = parseFloat(value) || 0;
-        } else {
-          obj[header] = value;
-        }
-      });
-
-      results.push(obj as T);
-    }
-
-    return results;
+  private parseTsvData<T>(tsv: string, required: string[]): T[] {
+    if (typeof tsv !== 'string') throw new Error('Expected STRING tabular data');
+    const [header, ...lines] = tsv.replace(/\r\n/g, '\n').split('\n');
+    const headers = header.split('\t').map(key => key === 'p_value' ? 'pvalue' : key === 'fdr' ? 'pvalue_fdr' : key);
+    if (required.some(key => !headers.includes(key))) throw new Error('Invalid STRING table header');
+    const numeric = new Set(['score', 'nscore', 'fscore', 'pscore', 'ascore', 'escore', 'dscore', 'tscore',
+      'ncbiTaxonId', 'ncbiTaxonId_A', 'ncbiTaxonId_B', 'bitscore', 'queryIndex', 'protein_size',
+      'number_of_genes', 'number_of_genes_in_background', 'pvalue', 'pvalue_fdr']);
+    return lines.filter(Boolean).map(line => {
+      const cells = line.split('\t');
+      if (cells.length !== headers.length) throw new Error('Invalid STRING row');
+      return Object.fromEntries(headers.map((key, index) => {
+        const value = cells[index];
+        if (!numeric.has(key)) return [key, value];
+        if (!value.trim() || !Number.isFinite(Number(value))) throw new Error('Invalid STRING value for ' + key);
+        return [key, Number(value)];
+      })) as T;
+    });
   }
 
   private getEvidenceTypes(interaction: ProteinInteraction): string[] {
@@ -464,7 +433,7 @@ class StringServer {
     try {
       const species = args.species || '9606';
       const limit = args.limit || 10;
-      const requiredScore = args.required_score || 400;
+      const requiredScore = args.required_score ?? 400;
 
       const response = await this.apiClient.get('/tsv/interaction_partners', {
         params: {
@@ -475,7 +444,7 @@ class StringServer {
         },
       });
 
-      const interactions = this.parseTsvData<ProteinInteraction>(response.data);
+      const interactions = this.parseTsvData<ProteinInteraction>(response.data, ['stringId_A', 'stringId_B', 'score']);
 
       return {
         content: [
@@ -524,29 +493,39 @@ class StringServer {
     try {
       const species = args.species || '9606';
       const addNodes = args.add_nodes || 0;
-      const requiredScore = args.required_score || 400;
+      const requiredScore = args.required_score ?? 400;
 
       // Get network data
       const networkResponse = await this.apiClient.get('/tsv/network', {
         params: {
-          identifiers: args.protein_ids.join('%0d'),
+          identifiers: args.protein_ids.join('\r'),
           species: species,
-          add_white_nodes: addNodes,
+          add_nodes: addNodes,
+          network_type: args.network_type ?? 'functional',
           required_score: requiredScore,
         },
       });
 
-      const interactions = this.parseTsvData<ProteinInteraction>(networkResponse.data);
+      const interactions = this.parseTsvData<ProteinInteraction>(networkResponse.data, ['stringId_A', 'stringId_B', 'score']);
 
       // Get node annotations
       const nodeResponse = await this.apiClient.get('/tsv/get_string_ids', {
         params: {
-          identifiers: args.protein_ids.join('%0d'),
+          identifiers: args.protein_ids.join('\r'),
           species: species,
         },
       });
 
-      const nodes = this.parseTsvData<NetworkNode>(nodeResponse.data);
+      const mapped = this.parseTsvData<NetworkNode>(nodeResponse.data, ['stringId', 'preferredName']);
+      const byId = new Map(mapped.map(node => [node.stringId, node]));
+      for (const edge of interactions) {
+        for (const side of ['A', 'B'] as const) {
+          const id = edge[('stringId_' + side) as 'stringId_A' | 'stringId_B'];
+          const name = edge[('preferredName_' + side) as 'preferredName_A' | 'preferredName_B'];
+          if (!byId.has(id)) byId.set(id, { stringId: id, preferredName: name, annotation: '' });
+        }
+      }
+      const nodes = [...byId.values()];
 
       return {
         content: [
@@ -598,18 +577,18 @@ class StringServer {
       const species = args.species || '9606';
 
       const params: any = {
-        identifiers: args.protein_ids.join('%0d'),
+        identifiers: args.protein_ids.join('\r'),
         species: species,
         caller_identity: 'string-mcp-server',
       };
 
       if (args.background_string_identifiers) {
-        params.background_string_identifiers = args.background_string_identifiers.join('%0d');
+        params.background_string_identifiers = args.background_string_identifiers.join('\r');
       }
 
       const response = await this.apiClient.get('/tsv/enrichment', { params });
 
-      const enrichments = this.parseTsvData<EnrichmentTerm>(response.data);
+      const enrichments = this.parseTsvData<EnrichmentTerm>(response.data, ['category', 'term', 'pvalue_fdr']);
 
       // Group by category
       const groupedEnrichments: Record<string, EnrichmentTerm[]> = {};
@@ -658,12 +637,12 @@ class StringServer {
 
       const response = await this.apiClient.get('/tsv/get_string_ids', {
         params: {
-          identifiers: args.protein_ids.join('%0d'),
+          identifiers: args.protein_ids.join('\r'),
           species: species,
         },
       });
 
-      const annotations = this.parseTsvData<ProteinAnnotation>(response.data);
+      const annotations = this.parseTsvData<ProteinAnnotation>(response.data, ['queryIndex', 'stringId', 'preferredName']);
 
       return {
         content: [
@@ -672,7 +651,7 @@ class StringServer {
             text: JSON.stringify({
               species: species,
               proteins: annotations.map(protein => ({
-                query_id: protein.preferredName,
+                query_id: args.protein_ids[protein.queryIndex],
                 string_id: protein.stringId,
                 preferred_name: protein.preferredName,
                 ncbi_taxon_id: protein.ncbiTaxonId,
@@ -709,18 +688,15 @@ class StringServer {
         species: species,
       };
 
-      if (args.target_species) {
-        params.target_species = args.target_species.join(',');
-      }
+      if (args.target_species) params.species_b = args.target_species.join('\r');
+      const response = await this.apiClient.get('/tsv/homology_best', { params });
 
-      const response = await this.apiClient.get('/tsv/homology', { params });
-
-      const homologs = this.parseTsvData<HomologyResult>(response.data);
+      const homologs = this.parseTsvData<HomologyResult>(response.data, ['ncbiTaxonId_B', 'stringId_B', 'bitscore']);
 
       // Group by species
       const groupedHomologs: Record<string, HomologyResult[]> = {};
       homologs.forEach(homolog => {
-        const speciesKey = `${homolog.ncbiTaxonId}_${homolog.taxonName}`;
+        const speciesKey = String(homolog.ncbiTaxonId_B);
         if (!groupedHomologs[speciesKey]) {
           groupedHomologs[speciesKey] = [];
         }
@@ -774,7 +750,7 @@ class StringServer {
 
       const response = await this.apiClient.get('/tsv/get_string_ids', { params });
 
-      const results = this.parseTsvData<ProteinAnnotation>(response.data);
+      const results = this.parseTsvData<ProteinAnnotation>(response.data, ['queryIndex', 'stringId', 'preferredName']);
 
       return {
         content: [
