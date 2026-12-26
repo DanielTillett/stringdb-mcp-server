@@ -199,7 +199,7 @@ class StringServer {
             uriTemplate: 'string://interactions/{protein_id}',
             name: 'STRING protein interactions',
             mimeType: 'application/json',
-            description: 'Direct interaction partners for a specific protein',
+            description: 'Direct interaction partners for a specific protein. total_interactions counts the returned interactions (up to 10).',
           },
         ],
       })
@@ -274,7 +274,7 @@ class StringServer {
       tools: [
         {
           name: 'get_protein_interactions',
-          description: 'Get direct interaction partners for a specific protein',
+          description: 'Get direct interaction partners for a specific protein. total_interactions counts the returned interactions, capped by limit, and does not show whether more exist.',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -346,7 +346,7 @@ class StringServer {
         },
         {
           name: 'search_proteins',
-          description: 'Search for proteins by name or identifier across species',
+          description: 'Search for proteins by name or identifier across species. total_results counts the returned proteins, capped by limit, and does not show whether more exist.',
           inputSchema: {
             type: 'object',
             additionalProperties: false,
@@ -445,6 +445,8 @@ class StringServer {
       });
 
       const interactions = this.parseTsvData<ProteinInteraction>(response.data, ['stringId_A', 'stringId_B', 'score']);
+      // STRING applies the limit and sends no overall count, so this covers the returned rows only.
+      const returnedInteractionCount = interactions.length;
 
       return {
         content: [
@@ -453,7 +455,7 @@ class StringServer {
             text: JSON.stringify({
               query_protein: args.protein_id,
               species: species,
-              total_interactions: interactions.length,
+              total_interactions: returnedInteractionCount,
               interactions: interactions.map(int => ({
                 partner_protein: int.preferredName_B,
                 string_id: int.stringId_B,
@@ -756,6 +758,8 @@ class StringServer {
       if (species && taxa.some(taxon => taxon != null && String(taxon) !== String(species))) {
         throw new Error('STRING returned a different taxon');
       }
+      // As above, the provider limit applies before this count.
+      const returnedProteinCount = results.length;
 
       return {
         content: [
@@ -764,8 +768,8 @@ class StringServer {
             text: JSON.stringify({
               query: args.query,
               species_filter: species || 'all',
-              species_verified: species && results.length ? taxa.every(Boolean) : null,
-              total_results: results.length,
+              species_verified: species && returnedProteinCount ? taxa.every(Boolean) : null,
+              total_results: returnedProteinCount,
               proteins: results.map(protein => ({
                 string_id: protein.stringId,
                 preferred_name: protein.preferredName,

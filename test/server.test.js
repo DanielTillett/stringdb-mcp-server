@@ -48,3 +48,20 @@ test('decodes a comma-separated resource before sending identifiers', async () =
 test('rejects an invalid provider record', async () => {
   await assert.rejects(call('search_proteins', { query: 'mismatch', species: '9606' }), /different taxon/i);
 });
+
+test('keeps the total keys and documents that they count returned rows', async () => {
+  const { tools } = await client.listTools();
+  const cases = [
+    ['get_protein_interactions', { protein_id: 'capped' }, 'total_interactions', 'interactions'],
+    ['search_proteins', { query: 'capped' }, 'total_results', 'proteins'],
+  ];
+  for (const [name, args, key, rows] of cases) {
+    for (const [limit, expected] of [[2, 2], [10, 5]]) {
+      const result = await call(name, { ...args, limit });
+      assert.equal(result[key], expected);
+      assert.equal(result[rows].length, expected);
+    }
+    const { description } = tools.find(tool => tool.name === name);
+    assert.match(description, new RegExp(key + ' counts the returned .*capped by limit'));
+  }
+});
