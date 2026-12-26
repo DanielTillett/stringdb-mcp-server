@@ -1,92 +1,72 @@
-![STRING DB MCP Server Logo](string-db-mcp-server-logo.png)
-# Unofficial STRING MCP Server
+# Unofficial STRING MCP server
 
-A comprehensive Model Context Protocol (MCP) server for accessing the STRING protein interaction database. This server provides powerful tools for protein network analysis, functional enrichment, and comparative genomics through the STRING API.
+Look up protein associations, networks and enrichment summaries.
 
-## Features
+Keep the species and score threshold with each result. A functional association does not establish direct physical interaction.
 
-### Tools (6 comprehensive tools)
+## Connect a client
 
-- **get_protein_interactions**: Get direct interaction partners for a specific protein with confidence scores and evidence types
-- **get_interaction_network**: Build and analyze protein interaction networks for multiple proteins
-- **get_functional_enrichment**: Perform functional enrichment analysis using GO terms, KEGG pathways, and other annotations
-- **get_protein_annotations**: Get detailed protein annotations and functional information
-- **find_homologs**: Find homologous proteins across different species for comparative analysis
-- **search_proteins**: Search for proteins by name or identifier across multiple species
+Use Node.js 26 or later. Run these commands in the repository directory.
 
-### Resources (6 resource templates)
-
-- **string://network/{protein_ids}**: Protein interaction network data for specified proteins
-- **string://interactions/{protein_id}**: Direct interaction partners for a specific protein
-
-## Installation
-
-```bash
-npm install
-npm run build
+```sh
+npm ci
+npm test
 ```
 
-## Usage
-
-### With Claude Desktop
-
-Add to your `claude_desktop_config.json`:
+Replace `/absolute/path/to` with the directory that contains your checkout. Add this entry to your client’s Model Context Protocol (MCP) configuration. The client starts the server over standard input and output.
 
 ```json
 {
   "mcpServers": {
-    "string-server": {
+    "stringdb": {
       "command": "node",
-      "args": ["/path/to/string-server/build/index.js"]
+      "args": [
+        "/absolute/path/to/stringdb-mcp-server/build/index.js"
+      ]
     }
   }
 }
 ```
 
-### Example Queries
+## Try a request
 
-1. **Find protein interactions**:
+Select `search_proteins` in your MCP client. Pass this JSON as the tool arguments.
 
-   ```
-   Get interaction partners for insulin (INS) using get_protein_interactions
-   ```
+```json
+{
+  "query": "HBA1",
+  "species": "9606",
+  "limit": 1
+}
+```
 
-2. **Build protein networks**:
+## Use with BioClaw
 
-   ```
-   Build an interaction network for insulin signaling proteins: INS, INSR, IRS1, AKT1 using get_interaction_network
-   ```
+Set `STRINGDB_MCP_SERVER_PATH` in BioClaw’s `.env` to the absolute path of this checkout. Run `npm run test:proteins` from BioClaw to check the [whole suite](https://github.com/DanielTillett/bioclaw/blob/main/docs/servers.md). Prepare the other servers in the suite first.
 
-3. **Functional enrichment analysis**:
+## Operation reference
 
-   ```
-   Perform functional enrichment analysis on these diabetes-related proteins: INS, INSR, IRS1, GLUT4, AKT1
-   ```
+The server exposes 6 tools and 6 operations.
 
-4. **Find protein homologs**:
+These tools take arguments directly. Use `tools/list` for the full schema. A dash means that the schema has no required fields.
 
-   ```
-   Find homologs of human insulin (INS) in mouse and rat using find_homologs
-   ```
+| Tool | Required fields |
+| --- | --- |
+| `get_protein_interactions` | `protein_id` |
+| `get_interaction_network` | `protein_ids` |
+| `get_functional_enrichment` | `protein_ids` |
+| `get_protein_annotations` | `protein_ids` |
+| `find_homologs` | `protein_id` |
+| `search_proteins` | `query` |
 
-5. **Search for proteins**:
+## Read a resource
 
-   ```
-   Search for insulin-related proteins using search_proteins with query "insulin"
-   ```
+If your client supports MCP resources, call `resources/templates/list` to see the available templates. Replace the fields in braces with your values and use `resources/read` to retrieve a record.
 
-6. **Get protein annotations**:
+- `string://network/{protein_ids}`
+- `string://interactions/{protein_id}`
 
-   ```
-   Get detailed annotations for insulin receptor pathway proteins using get_protein_annotations
-   ```
-
-7. **Access resources directly**:
-   ```
-   Show me the resource string://network/INS,INSR,IRS1
-   ```
-
-## API Integration
+## API integration
 
 This server integrates with the **STRING Database API** (https://string-db.org/):
 
@@ -95,54 +75,14 @@ This server integrates with the **STRING Database API** (https://string-db.org/)
 - **Evidence types**: Neighborhood, fusion, cooccurrence, coexpression, experimental, database, textmining
 - **Confidence scoring**: Interaction confidence scores from 0-1000
 
-## Key Features
-
-### Protein Interaction Analysis
-
-- **Direct interactions**: Find immediate interaction partners
-- **Network construction**: Build comprehensive interaction networks
-- **Evidence classification**: 7 types of interaction evidence
-- **Confidence scoring**: Quantitative interaction confidence
-
-### Functional Analysis
-
-- **GO enrichment**: Gene Ontology term enrichment
-- **KEGG pathways**: Metabolic and signaling pathway analysis
-- **Custom backgrounds**: Use custom protein sets as background
-- **Statistical significance**: P-values and FDR correction
-
-### Comparative Genomics
-
-- **Cross-species analysis**: Find homologs across organisms
-- **Evolutionary relationships**: Analyze protein evolution
-- **Species filtering**: Focus on specific taxonomic groups
-- **Ortholog identification**: Distinguish orthologs from paralogs
-
-### Network Properties
-
-- **Topology analysis**: Network density, clustering, connectivity
-- **Hub identification**: Find highly connected proteins
-- **Module detection**: Identify protein complexes and modules
-- **Path analysis**: Find shortest paths between proteins
-
-## Complementary Servers
-
-This STRING server works excellently with:
-
-- **UniProt MCP Server**: For protein sequences and detailed functional annotations
-- **PDB MCP Server**: For protein structures and structural analysis
-- **AlphaFold MCP Server**: For predicted protein structures
-
-Together, these provide comprehensive protein analysis: **Sequence → Structure → Interactions → Function**
-
-## Data Quality & Validation
+## Data quality and validation
 
 - **Curated data**: STRING combines curated databases with computational predictions
 - **Evidence integration**: Multiple evidence types combined using probabilistic framework
 - **Regular updates**: Database updated regularly with new experimental data
 - **Quality scores**: Each interaction has associated confidence scores
 
-## Error Handling
+## Error handling
 
 The server includes robust error handling for:
 
@@ -152,19 +92,6 @@ The server includes robust error handling for:
 - Species validation
 - Parameter validation
 - Malformed requests
-
-## Development
-
-```bash
-# Install dependencies
-npm install
-
-# Build the server
-npm run build
-
-# Run in development mode
-npm run dev
-```
 
 ## Attribution
 
@@ -185,7 +112,3 @@ howpublished = {https://github.com/Augmented-Nature/STRING-db-MCP-Server},
 note = {Accessed: 2025-06-29}
 }
 ```
-
-## Local checks
-
-Use Node.js 26 or later. Run `npm ci` and `npm test` to compile and test over MCP stdio using offline fixtures. Run `npm start` to start the built server.
