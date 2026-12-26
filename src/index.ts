@@ -752,6 +752,11 @@ class StringServer {
 
       const results = this.parseTsvData<ProteinAnnotation>(response.data, ['queryIndex', 'stringId', 'preferredName']);
 
+      const taxa = results.map(protein => protein.ncbiTaxonId ?? protein.stringId.match(/^(\d+)\./)?.[1]);
+      if (species && taxa.some(taxon => taxon != null && String(taxon) !== String(species))) {
+        throw new Error('STRING returned a different taxon');
+      }
+
       return {
         content: [
           {
@@ -759,6 +764,7 @@ class StringServer {
             text: JSON.stringify({
               query: args.query,
               species_filter: species || 'all',
+              species_verified: species && results.length ? taxa.every(Boolean) : null,
               total_results: results.length,
               proteins: results.map(protein => ({
                 string_id: protein.stringId,

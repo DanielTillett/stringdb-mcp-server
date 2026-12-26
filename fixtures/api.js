@@ -1,6 +1,7 @@
 import axios from 'axios';
 
 axios.defaults.adapter = async config => {
+  if (config.params.identifiers === 'mismatch') return { config, data: 'queryIndex\tstringId\tpreferredName\n0\tunverified\tone\n1\t10090.example\ttwo' };
   const { url, params } = config;
   if (params.identifiers === 'bad') return { data: '<html>maintenance</html>' };
   if (url.endsWith('/homology_best') && params.species_b === '11\r12') {

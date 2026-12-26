@@ -44,3 +44,7 @@ test('decodes a comma-separated resource before sending identifiers', async () =
   const result = await client.readResource({ uri: 'string://network/a%2Cb' });
   assert.equal(JSON.parse(result.contents[0].text).network_stats.total_nodes, 2);
 });
+
+test('rejects an invalid provider record', async () => {
+  await assert.rejects(call('search_proteins', { query: 'mismatch', species: '9606' }), /different taxon/i);
+});
